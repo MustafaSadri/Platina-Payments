@@ -1,0 +1,26 @@
+{
+  "name": "platina-payments-live",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20.15"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "adduser": "node server.js adduser",
+    "password": "node server.js password",
+    "test": "node test/run.js",
+    "backup": "node server.js backup",
+    "restore": "node server.js restore"
+  },
+  "dependencies": {
+    "pg": "8.23.1"
+  },
+  "devDependencies": {
+    "embedded-postgres": "17.12.0-beta.19"
+  },
+  "optionalDependencies": {
+    "better-sqlite3": "11.10.0"
+  }
+}
