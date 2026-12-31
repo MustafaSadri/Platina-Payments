@@ -22,7 +22,7 @@ Everything is kept in one PostgreSQL database on [Neon](https://console.neon.tec
 
 1. In the Neon console create a project (region Frankfurt), press **Connect** and copy the connection string.
 2. Put it after `DATABASE_URL=` in `.env` and start the app. It contains a password: never commit or share it. On a server, set the same `DATABASE_URL` there.
-3. At the first start the app creates the tables. If `data/payments.db` from the older version is there, it is moved, every record is compared, and the old file is kept as `data/payments-before-neon.db`.
+3. At the first start the app creates the tables. The database starts empty.
 
 How the data is protected:
 
@@ -39,11 +39,11 @@ When nobody uses the app it leaves the database alone, so Neon can sleep.
 
 New Web Service from this repository, region Frankfurt, **one** instance.
 
-- Build command: `npm ci --omit=dev --omit=optional`
+- Build command: `npm ci --omit=dev`
 - Start command: `node server.js`
 - Environment: `DATABASE_URL`, `MOYSKLAD_TOKEN`, `MOYSKLAD_OFFICE`, `MOYSKLAD_OWNERS`. Leave out `NO_LOGIN`; with it the app refuses to start there.
 
-Move the old data from your computer first (see above). Set Alex's password with `npm run password -- alex` on your computer; it goes into the same database.
+Alex signs in with a login and password. Make them on your computer with `npm run adduser -- alex Alex`, or set a new password with `npm run password -- alex`; both go into the same database.
 
 ## Connect MoySklad
 
@@ -83,7 +83,7 @@ Practice entries are hidden once a token is set and are never sent.
 | `server.js` | Logins, rules, sending queue |
 | `reports.js`, `xlsx.js` | The Excel report, and the writer of Excel files |
 | `db.js` | Connection to the database, and its tables |
-| `copies.js` | Copies, putting one back, the move from the old file |
+| `copies.js` | Copies, and putting one back |
 | `public/` | Alex's screens, English and Russian |
 
 `npm test` runs the checks against a stand-in MoySklad and a temporary PostgreSQL on this computer. It never touches the real ones.

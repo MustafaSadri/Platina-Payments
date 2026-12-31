@@ -1,4 +1,4 @@
-// Copies of the whole database on this computer, putting one back, and the one-time move from the old database file.
+// Copies of the whole database on this computer and putting one back.
 import { mkdirSync, readdirSync, unlinkSync, existsSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { join } from 'node:path';
@@ -55,26 +55,3 @@ async function load(db, tables, dir) {
   return { payments: tables.payments.length, expenses: tables.expenses.length, handovers: tables.handovers.length, proofs: tables.files.length - missing.length };
 }
 export const restore = (db, dir, file) => { const { tables } = readCopy(file); return db.tx(() => load(db, tables, dir)); };
-
-// The app used to keep everything in data/payments.db. It is moved once; the old file is only renamed, never deleted.
-export async function moveOld(db, dir) {
-  const old = join(dir, 'payments.db'); if (!existsSync(old)) return null;
-  const { default: Database } = await import('better-sqlite3'), lite = new Database(old), tables = {};
-  try {
-    lite.pragma('wal_checkpoint(TRUNCATE)');
-    const has = new Set(lite.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(x => x.name));
-    for (const t of names) tables[t] = !has.has(t) ? [] : lite.prepare(`SELECT ${TABLES[t] === 'n' ? 'rowid n,' : ''}* FROM ${t} ORDER BY ${TABLES[t] === 'n' ? 'rowid' : 'id'}`).all();
-  } finally { lite.close(); }
-  // The old app may still be running in another window and could save more. Then its -wal file is still there, or Windows does not let the file be renamed.
-  let open = existsSync(old + '-wal'); if (!open) try { renameSync(old, old + '.moving'); renameSync(old + '.moving', old); } catch { open = true; }
-  if (open) throw new Error('The app is still open in another window. Close that window, then start again.');
-  const r = await db.tx(async () => {
-    if (await db.get("SELECT 1 FROM facts WHERE key='moved'")) { // moved before, and only the renaming was cut short; unless something was added since
-      for (const t of ['payments', 'handovers', 'expenses']) for (const x of tables[t]) if (!await db.get(`SELECT 1 FROM ${t} WHERE id=?`, x.id)) throw new Error('data/payments.db has entries that are not in the new database. Do not delete it; ask for help.');
-      return null;
-    }
-    const r = await load(db, tables, dir); await db.run("INSERT INTO facts VALUES('moved',?)", new Date().toISOString()); return r;
-  });
-  renameSync(old, join(dir, `payments-before-neon${existsSync(join(dir, 'payments-before-neon.db')) ? '-' + Date.now() : ''}.db`));
-  return r;
-}

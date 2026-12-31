@@ -103,7 +103,7 @@ export async function openDb(address) {
     host: u.hostname, tx, exec: sql => query(sql, []), all: async (s, ...a) => (await query(s, a)).rows, get: async (s, ...a) => (await query(s, a)).rows[0], run: async (s, ...a) => ({ changes: (await query(s, a)).rowCount }), close: () => pool.end(),
   };
   await db.tx(async () => {
-    await db.exec('CREATE TABLE IF NOT EXISTS schema_steps(step INTEGER PRIMARY KEY, at TEXT NOT NULL); CREATE TABLE IF NOT EXISTS facts(key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+    await db.exec('CREATE TABLE IF NOT EXISTS schema_steps(step INTEGER PRIMARY KEY, at TEXT NOT NULL)');
     const done = (await db.get('SELECT COUNT(*) n FROM schema_steps')).n;
     for (let i = done; i < STEPS.length; i++) { await db.exec(STEPS[i]); await db.run('INSERT INTO schema_steps VALUES(?,?)', i + 1, new Date().toISOString()); }
   });

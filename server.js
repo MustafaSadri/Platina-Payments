@@ -5,7 +5,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb, DbError } from './db.js';
-import { backup, restore, moveOld, newestCopy } from './copies.js';
+import { backup, restore, newestCopy } from './copies.js';
 import { report, PARTS } from './reports.js';
 import { moysklad, practice, MsError } from './moysklad.js';
 import { readAccount, cardNote, CARD_NOTE, CARD_OUT, WALLET, HOLDERS, goodRate, agree, usdtNote } from './public/account.js';
@@ -26,9 +26,8 @@ const hashPw = p => { const s = randomBytes(16); return s.toString('hex') + ':' 
 const checkPw = (p, h) => { const [s, k] = h.split(':'); return timingSafeEqual(scryptSync(p, Buffer.from(s, 'hex'), 32), Buffer.from(k, 'hex')); };
 const DUMMY = hashPw(randomBytes(8).toString('hex'));
 const [, , COMMAND, ...ARGS] = process.argv;
-// Before anything else: the move from the old file, and a check that this is not an empty database opened by mistake.
+// Before anything else: a check that this is not an empty database opened by mistake.
 if (COMMAND !== 'restore') {
-  try { const m = await moveOld(db, DATA); if (m) console.log(`Moved to the new database and compared: ${m.payments} payments, ${m.handovers} handovers, ${m.expenses} expenses, ${m.proofs} proofs.`); } catch (e) { quit('The old data could not be moved. The old file is unchanged. ' + e.message); }
   const last = newestCopy(DATA);
   if (last?.count && !await get('SELECT 1 FROM payments UNION ALL SELECT 1 FROM expenses LIMIT 1')) quit(`This database is empty, but the copy ${last.file} has ${last.count} records. Is DATABASE_URL in .env the right one? If it is, and the records should be put back, run: npm run restore -- "${last.file}"`);
 }
