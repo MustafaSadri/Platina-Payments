@@ -9,6 +9,7 @@
   "scripts": {
     "start": "node server.js",
     "adduser": "node server.js adduser",
+    "addadmin": "node server.js addadmin",
     "password": "node server.js password",
     "test": "node test/run.js",
     "backup": "node server.js backup",

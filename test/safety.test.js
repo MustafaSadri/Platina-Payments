@@ -34,9 +34,9 @@ test('an empty database opened by mistake stops the app; a copy can be put back'
   const made = cli(a.env, 'backup'); assert.equal(made.code, 0, made.text); const file = join(a.env.DATA_DIR, 'backups', readdirSync(join(a.env.DATA_DIR, 'backups')).find(x => x.endsWith('.json.gz')));
   const before = [(await alex('payments')).j, (await alex('balances')).j]; a.p.kill();
   const empty = { ...a.env, DATABASE_URL: await newDb() }, r = cli(empty); assert.equal(r.code, 1); assert.match(r.text, /This database is empty/);
-  const back = cli(empty, 'restore', file); assert.equal(back.code, 0, back.text); assert.match(back.text, /1 payments, 1 handovers, 0 expenses, 1 proofs/);
+  const back = cli(empty, 'restore', file); assert.equal(back.code, 0, back.text); assert.match(back.text, /1 payments, 1 handovers, 0 expenses, 0 moves, 1 proofs/);
   assert.equal(cli(empty, 'restore', file).code, 1); // never over existing records
   const b = await start(t, { ...empty, NO_LOGIN: 'alex' }), get = async x => (await fetch(`http://localhost:${new URL(b.base).port}/api/${x}`)).json(); assert.deepEqual([await get('payments'), await get('balances')], before);
-  const n = await connect(empty.DATABASE_URL); t.after(() => n.end()); assert.equal((await n.query("INSERT INTO parties(name) VALUES('next') RETURNING id")).rows[0].id, 4); // new numbers go on after the old ones
+  const n = await connect(empty.DATABASE_URL); t.after(() => n.end()); assert.equal((await n.query("INSERT INTO parties(name) VALUES('next') RETURNING id")).rows[0].id, 13); // new numbers go on after the old ones
   assert.equal(cli({ ...a.env, DATABASE_URL: '' }).code, 1);
 });

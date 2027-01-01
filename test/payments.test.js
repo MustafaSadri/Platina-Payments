@@ -57,7 +57,7 @@ test('a payment that looks like one already entered is reported', async t => {
 test('Alex card: its note becomes the comment, and its money is counted apart from cash', async t => {
   const a = await live(t), alex = await a.as('alex');   await alex('payments', pay()); await alex('payments', pay({ method: 'card', amount: 500, note: 'transfer to alex card, sber', orders: [{ id: OLD, amount: 500 }], handovers: [{ id: id(), party_id: 1, amount: 200 }] })); await alex('payments', pay({ method: 'card', amount: 100, orders: [{ id: OLD, amount: 100 }] }));
   assert.deepEqual(a.m.docs.map(d => d.description), ['CASH', 'transfer to alex card, sber', 'transfer to alex card']); assert.ok(a.m.docs[1].owner.meta.href.endsWith(EMP)); assert.equal(a.m.docs[1].operations.length, 1);
-  assert.deepEqual((await alex('balances')).j.purses, [{ method: 'cash', received: 10000, handed: 0, paid: 0, spent: 0, held: 10000 }, { method: 'card', received: 600, handed: 200, paid: 0, spent: 0, held: 400 }]);
+  assert.deepEqual((await alex('balances')).j.purses, [{ method: 'cash', received: 10000, handed: 0, paid: 0, spent: 0, fixed: 0, held: 10000 }, { method: 'card', received: 600, handed: 200, paid: 0, spent: 0, fixed: 0, held: 400 }]);
 });
 
 test('practice mode sends nothing', async t => {

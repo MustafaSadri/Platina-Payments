@@ -1,6 +1,6 @@
 # Platina payments, connected to MoySklad
 
-Alex records money received. Each saved payment becomes an **incoming payment** in MoySklad, linked to the invoice of each sales order Alex picked, or to the order itself if it has no invoice. Cash, Alex card, third-party cards and USDT work. Singh's dashboard comes next.
+Alex records money received. Each saved payment becomes an **incoming payment** in MoySklad, linked to the invoice of each sales order Alex picked, or to the order itself if it has no invoice. Mustafa, the admin, records what happened to the money after that: conversions, settlements, goods received, and everybody's balance.
 
 ## Start
 
@@ -8,11 +8,12 @@ You need Node.js 20.15 or later.
 
 ```
 npm install
-npm run adduser -- alex Alex      # prints Alex's password once
+npm run adduser -- alex Alex             # prints Alex's password once
+npm run addadmin -- mustafa Mustafa      # the same for Mustafa
 npm start                         # http://localhost:8080
 ```
 
-On Windows, `.\alex.cmd` starts the app and opens it in the browser. While `NO_LOGIN=alex` is in `.env`, no password is needed, but only on this computer. **Remove it before putting the app on a server.**
+On Windows, `.\alex.cmd` starts the app and opens it in the browser. While `NO_LOGIN=alex,mustafa:admin` is in `.env`, no password is needed and the name at the top switches between the two dashboards, but only on this computer. **Remove it before putting the app on a server.**
 
 Forgotten password: `npm run password -- alex`
 
@@ -49,7 +50,7 @@ Alex signs in with a login and password. Make them on your computer with `npm ru
 
 Without a token the app runs in practice mode, with made-up customers. To go live:
 
-1. In MoySklad, create an access token for a user who can view counterparties, employees, sales orders and invoices, and supplier invoices, reports and expense categories, and view and create incoming and outgoing payments.
+1. In MoySklad, create an access token for a user who can view counterparties, employees, sales orders and invoices, and supplier invoices, reports and expense categories, and view, create and change incoming and outgoing payments.
 2. Put it after `MOYSKLAD_TOKEN=` in `.env` and restart. Never commit or share `.env`.
 3. Record one small payment and check it in MoySklad: the amount, the customer and the linked order.
 
@@ -70,20 +71,34 @@ Practice entries are hidden once a token is set and are never sent.
 - If MoySklad refuses a payment, the reason is shown and Alex can try again or remove it.
 - **Pay counterparties** creates outgoing payments, category `Закупка товаров`. Only counterparties with an unpaid supplier invoice are offered. The whole amount must be linked to their invoices, oldest first. It is paid from Alex cash, Alex card or Alex wallet, and taken off that balance here. From the wallet, any two of USDT, rate and roubles give the third, and MoySklad gets the roubles. For a payment from Alex card the note starts as `paid from alex card`.
 - **Adjustments** settle orders when no money came in, such as a discount. They become incoming payments with `Virtual Adjustment Payment` ticked, and the required reason as the comment. No balance changes. If that checkbox is missing in MoySklad, nothing is created.
-- **Expenses** (salary, taxi, tickets) stay only in this app and come off Alex cash or Alex card. They are never sent to MoySklad. A wrong one can be removed.
+- **Expenses** (salary, taxi, tickets) stay only in this app and come off Alex cash or Alex card. They are never sent to MoySklad. A wrong one can be changed or removed.
 - At the start, and every 5 minutes while somebody uses the app, it checks its payments in MoySklad. If one was deleted or un-posted there, Alex sees a warning on every screen. Nothing else changes: balances still include it. The warning goes away if the payment is restored. Alex can also remove a deleted payment here: MoySklad is asked once more, then it leaves the lists and balances, with its handovers. The database keeps it, marked as removed.
 - Balances shows only Alex cash, Alex card and Alex wallet. Money on somebody else's card is not counted and cannot be handed over.
 - Statement lists the money received and paid, and how much of each payment was handed over.
 - Reports makes one Excel file for a period: a summary and a sheet for each thing ticked (money received in cash, on Alex card, on third-party cards, in USDT; handovers to each person; payments to counterparties; expenses; adjustments).
+- Every entry can be changed, by Alex (own entries) and by Mustafa (everything). Changing a payment shows old and new first and then changes the same payment in MoySklad; no second one is made. If two people change the same entry, the second is told and nothing is overwritten. Who changed what, and when, is kept.
 - Handovers stay in this app only. MoySklad doesn't store them.
+
+## Mustafa's side
+
+Nothing here is sent to MoySklad.
+
+- **To settle**: roubles that were handed over (converted to USDT or USD, or paid as an expense), and who holds USDT, USD and INR (settled to somebody who keeps it for us, or paid out). Everyone may go below zero: then we owe them. Money on a third-party card waits with the owner of the card.
+- Conversion: (roubles − expenses) ÷ rate. USDT to USD: × 3.664 ÷ 3.694, and the other way round. USDT that reaches Prince is kept in USD. Both rates can be changed in the form; the last ones are offered next time. A typed amount may differ from the calculation by 1 unit or 0.5%.
+- **Goods received** takes the value of the goods off a supplier's balance, such as Spirit Age, and so closes the account.
+- Payments in MoySklad that were not entered by Alex are listed from a chosen date. Mustafa says who has the money, or why there is nothing to settle.
+- **Balances** and **Statement** are added up from the entries every time; no balance is stored. The statement shows opening balance, in, out and closing balance for one person, or everything, and downloads as Excel. Removed entries can be shown too.
+- **Adjustments** add to or take from any balance, Alex's too, with a required reason.
 
 | File | Does |
 |---|---|
 | `moysklad.js` | The only file that talks to MoySklad |
 | `server.js` | Logins, rules, sending queue |
+| `books.js`, `statement.js` | Mustafa's side: settlements, balances, statements and their Excel file |
 | `reports.js`, `xlsx.js` | The Excel report, and the writer of Excel files |
 | `db.js` | Connection to the database, and its tables |
 | `copies.js` | Copies, and putting one back |
-| `public/` | Alex's screens, English and Russian |
+| `public/app.js`, `public/admin.js` | Alex's screens, Mustafa's screens |
+| `public/` (other files) | Texts in English and Russian, money formulas and looks |
 
 `npm test` runs the checks against a stand-in MoySklad and a temporary PostgreSQL on this computer. It never touches the real ones.

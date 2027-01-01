@@ -2,15 +2,16 @@
 import { mkdirSync, readdirSync, unlinkSync, existsSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { join } from 'node:path';
+import { PEOPLE } from './db.js';
 
 // In this order each table comes after the ones it refers to. Sessions are left out: people simply sign in again.
-const TABLES = { users: 'id', agents: 'id', parties: 'id', payments: 'id', payment_orders: 'n', handovers: 'n', expenses: 'id', files: 'n', audit: 'id' };
+const TABLES = { users: 'id', agents: 'id', parties: 'id', payments: 'id', payment_orders: 'n', handovers: 'n', expenses: 'id', moves: 'n', files: 'n', audit: 'id' };
 const names = Object.keys(TABLES), same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const DAY = /^\d{4}-\d\d-\d\d\.json\.gz$/;
 
 const readCopy = file => JSON.parse(gunzipSync(readFileSync(file)).toString());
 const newest = dir => { const f = existsSync(join(dir, 'backups')) ? readdirSync(join(dir, 'backups')).filter(x => DAY.test(x)).sort().pop() : null; return f && join(dir, 'backups', f); };
-const countOf = c => c.tables.payments.length + c.tables.expenses.length;
+const countOf = c => c.tables.payments.length + c.tables.expenses.length + (c.tables.moves?.length || 0);
 export const newestCopy = dir => { const file = newest(dir); return file ? { file, count: countOf(readCopy(file)) } : null; };
 
 // One file a day, refreshed during the day; the newest 30 stay. Every proof is copied once, to data/proofs.
@@ -31,11 +32,11 @@ export async function backup(db, dir) {
 
 // Puts everything into an empty database, then reads all of it back and compares. The smallest difference undoes the whole thing.
 async function load(db, tables, dir) {
-  for (const t of ['payments', 'expenses', 'handovers', 'files']) if (await db.get(`SELECT 1 FROM ${t} LIMIT 1`)) throw new Error('The database is not empty, so nothing was changed.');
+  for (const t of ['payments', 'expenses', 'handovers', 'moves', 'files']) if (await db.get(`SELECT 1 FROM ${t} LIMIT 1`)) throw new Error('The database is not empty, so nothing was changed.');
   for (const t of ['sessions', 'users', 'agents', 'parties']) await db.run(`DELETE FROM ${t}`);
   const missing = [];
   for (const t of names) {
-    let rows = tables[t]; if (!rows.length) continue;
+    let rows = tables[t]; if (!rows?.length) continue;
     if (t === 'audit') rows = rows.map(({ id, ...r }) => r); // numbered again, as the app may have noted something already
     const cols = Object.keys(rows[0]), real = (await db.all("SELECT column_name c FROM information_schema.columns WHERE table_schema='public' AND table_name=?", t)).map(x => x.c), extra = cols.filter(c => !real.includes(c));
     if (extra.length) throw new Error(`This version of the app does not know ${t}: ${extra}. Update the app first.`);
@@ -52,6 +53,7 @@ async function load(db, tables, dir) {
     if (!(await db.get('SELECT bytes FROM file_data WHERE file_id=?', f.id)).bytes.equals(bytes)) throw new Error(`Proof ${f.name} did not arrive exactly as it was. Nothing was changed.`);
   }
   if (missing.length) console.error(`WARNING: these proofs were not found in ${join(dir, 'proofs')}: ${missing.join(', ')}`);
-  return { payments: tables.payments.length, expenses: tables.expenses.length, handovers: tables.handovers.length, proofs: tables.files.length - missing.length };
+  await db.exec(PEOPLE); // a copy from an older version has no wallets and holders yet
+  return { moves: tables.moves?.length || 0, payments: tables.payments.length, expenses: tables.expenses.length, handovers: tables.handovers.length, proofs: tables.files.length - missing.length };
 }
 export const restore = (db, dir, file) => { const { tables } = readCopy(file); return db.tx(() => load(db, tables, dir)); };

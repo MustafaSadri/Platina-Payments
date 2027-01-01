@@ -1,4 +1,5 @@
 import { T } from './i18n.js';
+import { ADMIN_VIEWS } from './admin.js';
 import { readAccount, cardNote, CARD_NOTE, CARD_OUT, WALLET, HOLDERS, goodRate, solve, spaced, usdtNote } from './account.js';
 
 // ---- small helpers; every value is set as text, never as markup ----
@@ -31,7 +32,7 @@ function money(s) { // "1 234,50", "1,234.50", "1234" -> 123450 kopecks; 0 if un
 }
 // 123450050 -> "1 234 500.50": the spaces make a wrong number of zeros easy to see, and money() reads it back.
 const plain = c => c ? spaced(c) : '';
-const usd = c => rub(c).replace('₽', 'USDT');
+const cash = (c, cur) => cur === 'RUB' ? rub(c) : rub(c).replace('₽', cur), usd = c => cash(c, 'USDT');
 const sum = (l, f) => l.reduce((s, x) => s + f(x), 0);
 
 class Err extends Error {}
@@ -74,12 +75,12 @@ function form(fields, go, label, cancel, lead) { // shows its own error and cann
     b.disabled = false; b.textContent = label;
   } }, fields, err, h('div', { class: 'end' + (lead ? ' stick' : '') }, lead, cancel && btn(cancel === true ? t('cancel') : cancel, () => dlg.close()), b));
 }
-const pop = (title, ...x) => { dlg.replaceChildren(h('h2', {}, title), ...x.filter(Boolean)); dlg.showModal(); };
-function partyPick(parties) {
-  const name = h('input', { maxlength: 80, 'aria-label': t('name'), placeholder: t('name') }), extra = h('div', { class: 'wide', hidden: true }, name);
-  const sel = h('select', { onchange: () => { extra.hidden = sel.value !== '+'; if (!extra.hidden) name.focus(); } },
+const pop = (title, ...x) => { dlg.replaceChildren(h('h2', {}, title), ...x.filter(Boolean)); if (!dlg.open) dlg.showModal(); dlg.scrollTop = 0; };
+function partyPick(parties, changed = () => {}) {
+  const name = h('input', { maxlength: 80, 'aria-label': t('name'), placeholder: t('name'), oninput: () => changed() }), extra = h('div', { class: 'wide', hidden: true }, name);
+  const sel = h('select', { onchange: () => { extra.hidden = sel.value !== '+'; if (!extra.hidden) name.focus(); changed(); } },
     h('option', { value: '' }, t('choose')), parties.map(p => h('option', { value: p.id }, p.name)), h('option', { value: '+' }, t('other')));
-  return { sel, extra, get: () => sel.value === '+' ? { party_name: name.value } : { party_id: Number(sel.value) || undefined }, ok: () => sel.value === '+' ? !!name.value.trim() : !!sel.value,
+  return { sel, extra, set: id => { sel.value = id ?? ''; }, get: () => sel.value === '+' ? { party_name: name.value } : { party_id: Number(sel.value) || undefined }, ok: () => sel.value === '+' ? !!name.value.trim() : !!sel.value,
     label: () => sel.value === '+' ? name.value.trim() : sel.selectedOptions[0].textContent };
 }
 const say = (e, bad, s) => { e.textContent = s; e.className = bad ? 'warn' : 'soft'; };
@@ -89,13 +90,13 @@ const saveText = (ms, out) => ms.status === 'sent' ? t(out ? 'savedout' : 'saved
 const TYPES = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
 const BANKS = ['Alfa', 'Sber', 'T-Bank', 'VTB', 'Ozon Bank', 'Raiffeisen', 'Gazprombank', 'Yandex Bank', 'Sovcombank', 'MTS Bank', 'PSB'];
 const row = (k, ...v) => h('div', {}, h('dt', {}, k), h('dd', {}, v)); // one line of the last check before saving
-function officePick(off) {
-  const el = h('fieldset', { class: 'seg' }, h('legend', {}, t('office')), off.offices.map(o => h('label', {}, h('input', { type: 'radio', name: 'office', value: o.id, checked: o.id === off.usual }), h('span', {}, o.name))));
+function officePick(off, chosen = off.usual) {
+  const el = h('fieldset', { class: 'seg' }, h('legend', {}, t('office')), off.offices.map(o => h('label', {}, h('input', { type: 'radio', name: 'office', value: o.id, checked: o.id === chosen }), h('span', {}, o.name))));
   return { el, get: () => off.offices.find(o => o.id === el.querySelector('input:checked')?.value) };
 }
-function datePick() {
-  const late = h('span', { class: 'warn', hidden: true }, t('notodaylong'));
-  return [h('input', { type: 'date', id: 'date', value: today(), max: today(), oninput: e => { late.hidden = !e.target.value || e.target.value === today(); } }), late];
+function datePick(start = today()) {
+  const late = h('span', { class: 'warn', hidden: start === today() }, t('notodaylong'));
+  return [h('input', { type: 'date', id: 'date', value: start, max: today(), oninput: e => { late.hidden = !e.target.value || e.target.value === today(); } }), late];
 }
 // Proof of the transfer: chosen, dropped on the field, or pasted as a screenshot.
 function proofPick(root, changed, on = () => true) {
@@ -135,6 +136,7 @@ function linkBox(total, changed, words) {
   }
   return {
     el, count: () => rows.length,
+    set(l) { for (const x of rows) { const o = l.find(y => y.id === x.id); if (o) { tick(x, true); x.typed = true; x.amt.value = plain(o.amount); } } changed(); }, // a payment that is being changed
     clear() { rows = []; el.hidden = true; },
     wait() { rows = []; el.hidden = false; el.replaceChildren(h('p', { class: 'soft' }, t('loading'))); },
     fail(e, again) { el.replaceChildren(h('p', { class: 'err' }, msg(e)), h('div', {}, btn(t('reload'), again))); },
@@ -186,6 +188,7 @@ function coinPick(amount, echo, last, on, changed) {
   const fields = [field(t('usdtgot'), usdt, hints.usdt), field(t('rate'), rate, hints.rate)], ok = () => !!money(usdt.value) && goodRate(rateOf());
   return {
     fields, typed, ok, usdt: () => money(usdt.value), rate: rateOf, any: () => !!(usdt.value.trim() || rate.value.trim()), note: () => ok() ? usdtNote({ usdt: money(usdt.value), rate: rateOf() }) : '',
+    load(u, r) { usdt.value = plain(u); rate.value = String(r); auto = ''; },
     enter() { const full = filled(); auto = full.length === 3 ? 'rub' : full.length === 2 ? missing(full) : ''; work(); },
     draw() {
       const coin = on(); fields.forEach(x => { x.hidden = !coin; }); for (const k in three) three[k].classList.toggle('auto', coin && k === auto);
@@ -198,16 +201,18 @@ function coinPick(amount, echo, last, on, changed) {
   };
 }
 // The last look before saving, with a warning if the same payment may already exist. What is shown is exactly what is sent.
-async function confirmSave({ body, query, rows, extra, final, go }) {
+// An edit also shows what is different, old and new.
+async function confirmSave({ body, query, rows, extra, final, go, diff }) {
+  const d = diff?.filter(([, was, is]) => was !== is); if (diff) need(d.length, 'e_nochange');
   let same = null; try { same = await api('similar?' + new URLSearchParams(query)); } catch { /* said below */ }
   const sure = h('input', { type: 'checkbox', id: 'notsame' });
-  pop(t('review'), h('p', { class: 'total' }, rub(body.amount)), h('dl', {}, rows), extra, same === null && h('p', { class: 'warn pad' }, t('nocheck')),
+  pop(t(diff ? 'reviewedit' : 'review'), h('p', { class: 'total' }, rub(body.amount)), diff ? h('dl', {}, d.map(([k, was, is]) => row(t(k), h('div', { class: 'was' }, was || '–'), h('b', {}, is || '–')))) : h('dl', {}, rows), extra, same === null && h('p', { class: 'warn pad' }, t('nocheck')),
     form([same?.length > 0 && h('div', { class: 'alert' }, h('b', {}, t(query.out ? 'sameout' : 'same')), h('p', {}, same.map(x => (x.name ? '№ ' + x.name + ', ' : '') + day(x.date)).join('; ')), h('label', { class: 'check', for: 'notsame' }, sure, h('span', {}, t('notsame')))),
-      h('p', { class: 'soft' }, t(me.practice ? 'practicenote' : final))], async () => { need(!same?.length || sure.checked, 'e_same', sure); await go(); }, t('confirm'), t('back')));
+      h('p', { class: 'soft' }, t(me.practice ? 'practicenote' : final))], async () => { need(!same?.length || sure.checked, 'e_same', sure); await go(); }, t(diff ? 'confirmedit' : 'confirm'), t('back')));
 }
 
 // The customer, searched live in MoySklad; choosing one shows the unpaid sales orders, oldest first.
-function customerPick(label, link, changed) {
+function customerPick(label, link, changed, old) {
   let agent = null, ready = false, timer, seq = 0; const el = h('div', {}), list = h('div', { class: 'pick', hidden: true });
   const search = h('input', { type: 'search', id: 'agent', autocomplete: 'off', placeholder: t('find'),
     oninput: () => { clearTimeout(timer); seq++; timer = setTimeout(look, 300); }, onfocus: () => { if (!list.childElementCount) look(); },
@@ -226,22 +231,25 @@ function customerPick(label, link, changed) {
   async function choose(a) {
     agent = a; seq++; ready = false; draw(); link.wait(); changed();
     try {
-      const r = await api('orders?agent=' + encodeURIComponent(a.id)); if (agent !== a) return;
-      ready = true; link.show(r.orders, r.hidden && h('p', { class: 'soft' }, t('hidden', r.hidden)));
+      const r = await api('orders?' + new URLSearchParams({ agent: a.id, ...(old && { edit: old.id }) })); if (agent !== a) return;
+      ready = true; link.show(r.orders, r.hidden && h('p', { class: 'soft' }, t('hidden', r.hidden))); if (old && a.id === old.agentId) link.set(old.orders);
     } catch (e) { if (agent === a) link.fail(e, () => choose(a)); }
   }
-  draw();
+  draw(); if (old) choose({ id: old.agentId, name: old.agent });
   return { el, agent: () => agent, missing: () => !agent ? t('n_agent') : !ready ? t('loading') : '', check() { need(agent, 'e_agent', search); need(ready, 'e_loading'); return agent; } };
 }
 const paidRows = part => row(t('goesto'), part.map(x => h('div', { class: 'line' }, h('span', {}, x.invoices.length ? t('invoiceno', x.invoices.join(', ')) : t('orderno', x.name)), h('span', { class: 'num' }, rub(x.amount)))));
 
-async function viewNew(root) {
+// The same form enters a payment and, with `old`, changes one that was saved before.
+const sumOf = l => l.map(o => '№ ' + o.name + ': ' + rub(o.amount)).join(', '), diffOf = (old, body, extra, part) => [['amount', rub(old.amount), rub(body.amount)], ['odate', day(old.date), day(body.date)], ...extra, ['office', old.office || '', body.officeName || ''], ['goesto', sumOf(old.orders), sumOf(part)], ['notes', old.note, body.note.trim()]];
+const edited = async r => { dlg.close(); toast(r.ms.status === 'sent' ? t('savededit', r.ms.name) : saveText(r.ms)); editing = null; location.hash = backTo; };
+async function viewNew(root, old) {
   const [parties, off, cards] = await Promise.all([api('parties'), api('offices'), api('cards')]), id = uuid();
-  const { el: officeBox, get: office } = officePick(off), link = linkBox(() => money(amount.value), () => refresh(), ORDERS), who = customerPick(t('from'), link, () => calc());
-  let hands = [];
+  const { el: officeBox, get: office } = officePick(off, old ? old.officeId : undefined), link = linkBox(() => money(amount.value), () => refresh(), ORDERS);
+  let hands = [], who = null;
   const refresh = () => { link.spread(); calc(); };
   const amount = moneyInput({ id: 'amount', class: 'big', oninput: () => { coins.typed('rub'); refresh(); } }), echo = h('span', { class: 'soft', role: 'status' });
-  const [date, late] = datePick(), note = h('input', { id: 'note', maxlength: 500 });
+  const [date, late] = datePick(old?.date), note = h('input', { id: 'note', maxlength: 500 });
   // A card payment starts with a ready note. It is replaced on switching only if nobody has changed it.
   let preset = '';
   const how = () => method.querySelector('input:checked').value;
@@ -285,9 +293,10 @@ async function viewNew(root) {
     hands.push(x); handRows.append(el); calc(); p.sel.focus();
   }
   function calc() {
+    if (!who) return; // the form is still being filled in
     const total = money(amount.value), unlinked = link.draw(), kept = total - sum(hands, x => money(x.amt.value));
     say(echo, amount.value.trim() && !total, !total && amount.value.trim() ? t('e_amount') : '');
-    const lent = how() === 'card3', coin = how() === 'usdt'; cardBox.hidden = !lent; proof.el.hidden = !lent && !coin; handBox.hidden = coin || lent; holdBox.hidden = !coin; topRow.classList.toggle('coin', coin);
+    const lent = how() === 'card3', coin = how() === 'usdt'; cardBox.hidden = !lent; proof.el.hidden = !lent && !coin; handBox.hidden = coin || lent || !!old; holdBox.hidden = !coin; topRow.classList.toggle('coin', coin);
     coins.draw(); renote.hidden = !preset || note.value.trim() === preset;
     say(keep, kept < 0, kept < 0 ? t('overhand', rub(-kept)) : t('kept', rub(kept)));
     // The bottom bar always says what is still missing.
@@ -307,31 +316,40 @@ async function viewNew(root) {
     const part = link.take();
     for (const x of given) { need(x.p.ok(), 'e_party', x.p.sel); need(money(x.amt.value), 'e_amount', x.amt); }
     const kept = total - sum(given, x => money(x.amt.value)); need(kept >= 0, 'e_over_payment', given[0]?.amt);
-    const body = { id, date: date.value, method: how(), amount: total, agent: agent.id, office: office()?.id, note: note.value, ...(lent && { provider: provider(), account: number.value, bank: bank() }), ...(coin && { usdt: coins.usdt(), rate: coins.rate(), holder: holder() }), ...((lent || coin) && { files: proof.ids() }), orders: part.map(x => ({ id: x.id, amount: x.amount })), handovers: given.map(x => ({ id: x.id, amount: money(x.amt.value), ...x.p.get() })) };
-    await confirmSave({ body, query: { agent: agent.id, amount: total, date: date.value }, final: 'final', rows: [
+    const body = { id, date: date.value, method: how(), amount: total, agent: agent.id, office: office()?.id, note: note.value, ...(lent && { provider: provider(), account: number.value, bank: bank() }), ...(coin && { usdt: coins.usdt(), rate: coins.rate(), holder: holder() }), ...((lent || coin) && { files: proof.ids() }), orders: part.map(x => ({ id: x.id, amount: x.amount })), ...(old && { edit: id, v: old.v }), handovers: given.map(x => ({ id: x.id, amount: money(x.amt.value), ...x.p.get() })) };
+    const of = p => p.method === 'card3' ? [p.account, p.bank, p.provider].join(', ') : p.method === 'usdt' ? usd(p.usdt) + ' × ' + p.rate + ', ' + p.holder : '';
+    const diff = old && [['from', old.agent, agent.name], ...diffOf(old, { ...body, officeName: office()?.name }, [['method', t(old.method), t(body.method)], ['details', of(old), of({ ...body, account: account(), provider: provider() })], ['proofs', '', proof.count() ? '+' + proof.count() : '']], part)];
+    await confirmSave({ body, diff, query: { agent: agent.id, amount: total, date: date.value, ...(old && { edit: old.id }) }, final: old ? 'finaledit' : 'final', rows: [
       row(t('from'), h('b', {}, agent.name)), row(t('method'), t(body.method)), lent && row(t('sentto'), h('b', {}, account().replace('card ', '')), ' · ' + bank() + ' · ' + provider()), coin && row('USDT', h('b', {}, usd(body.usdt)), ' × ' + body.rate + ' ₽'), coin && row(t('whohas'), body.holder),
       paidRows(part),
       !coin && !lent && row(t('where'), given.map(x => h('div', { class: 'line' }, h('span', {}, x.p.label()), h('span', { class: 'num' }, rub(money(x.amt.value))))), kept > 0 && h('div', { class: 'line' }, h('span', {}, t('withme')), h('span', { class: 'num' }, rub(kept)))),
       row(t('date'), day(date.value), date.value !== today() && h('span', { class: 'warn' }, ' · ' + t('nottoday'))), office() && row(t('office'), office().name), note.value.trim() && row(t('notes'), note.value.trim()), (lent || coin) && proof.row()],
     go: async () => {
       if (lent || coin) await proof.send();
-      const r = await api('payments', body); root.dirty = false; dlg.close(); toast(saveText(r.ms)); location.hash = 'payments';
+      const r = await api(old ? `payments/${old.id}/edit` : 'payments', body); root.dirty = false; if (old) return edited(r); dlg.close(); toast(saveText(r.ms)); location.hash = 'payments';
     } });
   }
 
   const topRow = h('div', { class: 'two top2' }, coins.fields, field(t('amount'), amount, echo), field(t('date'), date, late));
   const handBox = h('div', { class: 'box' }, h('div', { class: 'line' }, h('div', {}, h('b', {}, t('where')), keep), btn(t('addhand'), addHand)), handRows);
   note.addEventListener('input', calc);
-  calc();
-  root.append(h('h1', {}, t('new')), form([method, topRow, cardBox, holdBox, who.el, link.el, handBox, proof.el,
+  if (old) {
+    method.querySelector(`[value=${old.method}]`).checked = true; amount.value = plain(old.amount);
+    if (old.method === 'usdt') { coins.load(old.usdt, old.rate); holdBox.querySelectorAll('input').forEach(e => { e.checked = e.value === old.holder; }); }
+    if (old.method === 'card3') reuse(old);
+    note.value = old.note; preset = autoNote();
+  }
+  who = customerPick(t('from'), link, () => who && calc(), old); calc();
+  root.append(h('h1', {}, t(old ? 'editpay' : 'new')), form([method, topRow, cardBox, holdBox, who.el, link.el, handBox, proof.el,
     h('div', { class: 'two' }, off.offices.length > 0 && officeBox, h('div', { class: 'stack' }, field(t('note'), note), renote))], review, t('reviewbtn'), false, next));
 }
 
 // ---- money paid to a counterparty, against our unpaid supplier invoices ----
-async function viewPayouts(root) {
+async function viewPayouts(root, old) {
   const [{ agents }, off, bal, cards] = await Promise.all([api('creditors'), api('offices'), api('balances'), api('cards')]), id = uuid();
   let agent = null, ready = false, preset = '';
-  const { el: officeBox, get: office } = officePick(off), [date, late] = datePick(), note = h('input', { id: 'note', maxlength: 500, oninput: () => calc() }), proof = proofPick(root, () => calc());
+  if (old && !agents.some(a => a.id === old.agentId)) agents.push({ id: old.agentId, name: old.agent, due: 0 });
+  const { el: officeBox, get: office } = officePick(off, old ? old.officeId : undefined), [date, late] = datePick(old?.date), note = h('input', { id: 'note', maxlength: 500, oninput: () => calc() }), proof = proofPick(root, () => calc());
   const refresh = () => { link.spread(); calc(); }, amount = moneyInput({ id: 'amount', class: 'big', oninput: () => { coins.typed('rub'); refresh(); } }), echo = h('span', { class: 'soft', role: 'status' }), total = () => money(amount.value), link = linkBox(total, refresh, BILLS);
   const source = h('fieldset', { class: 'seg' }, h('legend', {}, t('paidfrom')), ['cash', 'card', 'usdt'].map(m => h('label', {}, h('input', { type: 'radio', name: 'source', value: m, onchange: () => { if (m === 'usdt') coins.enter(); prefill(); } }), h('span', {}, m === 'usdt' ? WALLET : t(m)))));
   const from = () => source.querySelector('input:checked')?.value, short = h('p', { class: 'warn', role: 'status', hidden: true });
@@ -350,12 +368,12 @@ async function viewPayouts(root) {
   async function choose(a) {
     agent = a; ready = false; drawWho(); link.wait(); calc();
     try {
-      const r = await api('bills?agent=' + encodeURIComponent(a.id)), all = sum(r.bills, x => x.due); if (agent !== a) return;
-      ready = true; link.show(r.bills, r.hidden && h('p', { class: 'soft' }, t('hiddenb', r.hidden)), r.balance !== null && r.balance < all && h('p', { class: 'warn' }, t('lessowed', rub(all), rub(Math.max(0, r.balance)))));
+      const r = await api('bills?' + new URLSearchParams({ agent: a.id, ...(old && { edit: old.id }) })), all = sum(r.bills, x => x.due); if (agent !== a) return;
+      ready = true; link.show(r.bills, r.hidden && h('p', { class: 'soft' }, t('hiddenb', r.hidden)), r.balance !== null && r.balance < all && h('p', { class: 'warn' }, t('lessowed', rub(all), rub(Math.max(0, r.balance))))); if (old && a.id === old.agentId) link.set(old.orders);
     } catch (e) { if (agent === a) link.fail(e, () => choose(a)); }
   }
   function calc() {
-    const sums = total(), unlinked = link.draw(), coin = from() === 'usdt', held = coin ? wallet : bal.purses.find(x => x.method === from())?.held;
+    const sums = total(), unlinked = link.draw(), coin = from() === 'usdt', back = old && old.method === from() ? (coin ? old.usdt : old.amount) : 0, held = coin ? wallet + back : from() && bal.purses.find(x => x.method === from()).held + back;
     say(echo, true, amount.value.trim() && !sums ? t('e_amount') : ''); coins.draw(); topRow.classList.toggle('coin', coin);
     short.hidden = !sums || held === undefined || held >= (coin ? coins.usdt() : sums); if (!short.hidden) short.textContent = t('short_' + from(), coin ? usd(held) : rub(held));
     const todo = coin && !(sums && coins.ok()) ? t('n_usdt') : !sums ? t('n_amount') : !from() ? t('e_source') : !agent ? t('n_payto') : !ready ? t('loading') : unlinked;
@@ -364,23 +382,25 @@ async function viewPayouts(root) {
   }
   async function review() {
     const coin = from() === 'usdt'; if (coin) coins.check(); need(total(), 'e_amount', amount); need(date.value, 'e_date', date); need(from(), 'e_source', source.querySelector('input')); need(agent, 'e_creditor', search); need(ready, 'e_loading'); need(office() || !off.offices.length, 'e_office', officeBox.querySelector('input'));
-    const part = link.take(), body = { id, date: date.value, method: from(), amount: total(), agent: agent.id, office: office()?.id, note: note.value, ...(coin && { usdt: coins.usdt(), rate: coins.rate() }), files: proof.ids(), bills: part.map(x => ({ id: x.id, amount: x.amount })) };
-    await confirmSave({ body, query: { agent: agent.id, amount: body.amount, date: body.date, out: 1 }, final: 'finalout', extra: !short.hidden && h('p', { class: 'warn pad' }, short.textContent), rows: [
+    const part = link.take(), body = { id, date: date.value, method: from(), amount: total(), agent: agent.id, office: office()?.id, note: note.value, ...(coin && { usdt: coins.usdt(), rate: coins.rate() }), files: proof.ids(), bills: part.map(x => ({ id: x.id, amount: x.amount })), ...(old && { edit: id, v: old.v }) };
+    const src = p => p.method === 'usdt' ? WALLET + ', ' + usd(p.usdt) + ' × ' + p.rate : t(p.method), diff = old && [['payto', old.agent, agent.name], ...diffOf(old, { ...body, officeName: office()?.name }, [['paidfrom', src(old), src(body)], ['proofs', '', proof.count() ? '+' + proof.count() : '']], part)];
+    await confirmSave({ body, diff, query: { agent: agent.id, amount: body.amount, date: body.date, out: 1, ...(old && { edit: old.id }) }, final: old ? 'finaledit' : 'finalout', extra: !short.hidden && h('p', { class: 'warn pad' }, short.textContent), rows: [
       row(t('payto'), h('b', {}, agent.name)), row(t('paidfrom'), coin ? WALLET : t(body.method)), coin && row('USDT', h('b', {}, usd(body.usdt)), ' × ' + body.rate + ' ₽'), row(t('goesto'), part.map(x => h('div', { class: 'line' }, h('span', {}, t('billno', x.name)), h('span', { class: 'num' }, rub(x.amount))))),
       row(t('odate'), day(date.value), date.value !== today() && h('span', { class: 'warn' }, ' · ' + t('nottoday'))), office() && row(t('office'), office().name), note.value.trim() && row(t('notes'), note.value.trim()), proof.row()],
-    go: async () => { await proof.send(); const r = await api('payouts', body); root.dirty = false; dlg.close(); toast(saveText(r.ms, true)); location.hash = 'payments'; } });
+    go: async () => { await proof.send(); const r = await api(old ? `payments/${old.id}/edit` : 'payouts', body); root.dirty = false; if (old) return edited(r); dlg.close(); toast(saveText(r.ms, true)); location.hash = 'payments'; } });
   }
   const topRow = h('div', { class: 'two top2' }, coins.fields, field(t('amount'), amount, echo), field(t('odate'), date, late));
-  drawWho(); calc();
-  root.append(h('h1', {}, t('payouts')), form([source, topRow, short, who, link.el, proof.el,
+  if (old) { source.querySelector(`[value=${old.method}]`).checked = true; amount.value = plain(old.amount); if (old.method === 'usdt') coins.load(old.usdt, old.rate); note.value = old.note; preset = from() === 'card' ? CARD_OUT : from() === 'usdt' ? coins.note() : ''; choose({ id: old.agentId, name: old.agent }); } else drawWho();
+  calc();
+  root.append(h('h1', {}, t(old ? 'editout' : 'payouts')), form([source, topRow, short, who, link.el, proof.el,
     h('div', { class: 'two' }, off.offices.length > 0 && officeBox, field(t('note'), note))], review, t('reviewbtn'), false, next));
 }
 
 // ---- adjustments: a discount or a rebate settles orders although no money came in ----
-async function viewAdjusts(root) {
-  const off = await api('offices'), id = uuid(), { el: officeBox, get: office } = officePick(off), [date, late] = datePick(), total = () => money(amount.value);
-  const amount = moneyInput({ id: 'amount', class: 'big', oninput: () => refresh() }), echo = h('span', { class: 'warn', role: 'status' }), reason = h('textarea', { id: 'note', maxlength: 500, rows: 2, placeholder: t('reasonhint'), oninput: () => calc() });
-  const refresh = () => { link.spread(); calc(); }, link = linkBox(total, refresh, ORDERS), who = customerPick(t('customer'), link, () => calc()), next = h('p', { role: 'status', class: 'next' }), why = () => reason.value.trim();
+async function viewAdjusts(root, old) {
+  const off = await api('offices'), id = uuid(), { el: officeBox, get: office } = officePick(off, old ? old.officeId : undefined), [date, late] = datePick(old?.date), total = () => money(amount.value); let who = null;
+  const amount = moneyInput({ id: 'amount', class: 'big', value: old ? plain(old.amount) : '', oninput: () => refresh() }), echo = h('span', { class: 'warn', role: 'status' }), reason = h('textarea', { id: 'note', maxlength: 500, rows: 2, placeholder: t('reasonhint'), value: old?.note, oninput: () => calc() });
+  const refresh = () => { link.spread(); calc(); }, link = linkBox(total, refresh, ORDERS), next = h('p', { role: 'status', class: 'next' }), why = () => reason.value.trim();
   function calc() {
     const sums = total(), unlinked = link.draw(), todo = !sums ? t('n_amount') : who.missing() || unlinked || (why().length < 3 ? t('n_reason') : '');
     echo.textContent = amount.value.trim() && !sums ? t('e_amount') : ''; next.textContent = todo || t('n_readyadj', rub(sums), who.agent().name); next.className = 'next ' + (todo ? 'soft' : 'ok');
@@ -388,13 +408,16 @@ async function viewAdjusts(root) {
   }
   async function review() {
     need(total(), 'e_amount', amount); need(date.value, 'e_date', date); const agent = who.check(), part = link.take(); need(why().length >= 3, 'e_reason', reason); need(office() || !off.offices.length, 'e_office', officeBox.querySelector('input'));
-    const body = { id, date: date.value, method: 'adjust', amount: total(), agent: agent.id, office: office()?.id, note: why(), orders: part.map(x => ({ id: x.id, amount: x.amount })), handovers: [] };
-    await confirmSave({ body, query: { agent: agent.id, amount: body.amount, date: body.date }, final: 'finaladj', extra: false, rows: [
+    const body = { id, date: date.value, method: 'adjust', amount: total(), agent: agent.id, office: office()?.id, note: why(), orders: part.map(x => ({ id: x.id, amount: x.amount })), handovers: [], ...(old && { edit: id, v: old.v }) };
+    await confirmSave({ body, diff: old && [['customer', old.agent, agent.name], ...diffOf(old, { ...body, officeName: office()?.name }, [], part)], query: { agent: agent.id, amount: body.amount, date: body.date, ...(old && { edit: old.id }) }, final: old ? 'finaledit' : 'finaladj', extra: false, rows: [
       row(t('customer'), h('b', {}, agent.name)), row(t('adjtype'), t('adjnomoney')), paidRows(part), row(t('reason'), why()), row(t('odate'), day(date.value), date.value !== today() && h('span', { class: 'warn' }, ' · ' + t('nottoday'))), office() && row(t('office'), office().name)],
-    go: async () => { const r = await api('payments', body); root.dirty = false; dlg.close(); toast(r.ms.status === 'sent' ? t('savedadj', r.ms.name || '') : saveText(r.ms)); route(); } });
+    go: async () => { const r = await api(old ? `payments/${old.id}/edit` : 'payments', body); root.dirty = false; if (old) return edited(r); dlg.close(); toast(r.ms.status === 'sent' ? t('savedadj', r.ms.name || '') : saveText(r.ms)); route(); } });
   }
-  calc(); let month = ''; const l = payList(() => ({ kind: 'adjust', month }), r => t('adjtotal', r.total, rub(r.amount)));
-  root.append(h('h1', {}, t('adjusts')), h('p', { class: 'soft pad' }, t('adjwhat')), form([h('div', { class: 'two top2' }, field(t('amount'), amount, echo), field(t('odate'), date, late)), who.el, link.el, field(t('reasonreq'), reason), off.offices.length > 0 && officeBox], review, t('reviewbtn'), false, next),
+  who = customerPick(t('customer'), link, () => who && calc(), old); calc();
+  const fields = form([h('div', { class: 'two top2' }, field(t('amount'), amount, echo), field(t('odate'), date, late)), who.el, link.el, field(t('reasonreq'), reason), off.offices.length > 0 && officeBox], review, t('reviewbtn'), false, next);
+  if (old) return root.append(h('h1', {}, t('editadj')), fields);
+  let month = ''; const l = payList(() => ({ kind: 'adjust', month }), r => t('adjtotal', r.total, rub(r.amount)));
+  root.append(h('h1', {}, t('adjusts')), h('p', { class: 'soft pad' }, t('adjwhat')), fields,
     h('h2', {}, t('adjlist')), h('div', { class: 'bar' }, field(t('month'), h('input', { type: 'month', placeholder: '2026-12', oninput: e => { month = e.target.value; l.again(); } }))), l.count, l.box);
   await l.load();
 }
@@ -418,7 +441,7 @@ async function viewExpenses(root) {
     const my = ++seq, r = await api('expenses?' + new URLSearchParams({ month, limit })); if (my !== seq) return;
     count.textContent = t('exptotal', rub(r.cash + r.card), rub(r.cash), rub(r.card)); more.hidden = r.total <= r.expenses.length || limit >= 500;
     list.replaceChildren(...(r.total ? r.expenses.map(x => h('div', {}, h('span', { class: 'fname' }, h('b', {}, x.what), h('span', { class: 'soft' }, ' · ' + day(x.date) + ' · ' + t(x.method))), h('b', { class: 'num' }, rub(x.amount)),
-      btn(t('remove'), () => pop(t('sureexp', x.what, rub(x.amount)), form([], async () => { await api(`expenses/${x.id}/remove`, {}); dlg.close(); bal.purses.find(p => p.method === x.method).held += x.amount; calc(); await load(); }, t('yes'), true)), 'plain tiny'))) : [h('p', { class: 'soft' }, t('none'))]));
+      btn(t('edit'), () => expForm(x, route), 'plain tiny'), btn(t('remove'), () => pop(t('sureexp', x.what, rub(x.amount)), form([], async () => { await api(`expenses/${x.id}/remove`, {}); dlg.close(); bal.purses.find(p => p.method === x.method).held += x.amount; calc(); await load(); }, t('yes'), true)), 'plain tiny'))) : [h('p', { class: 'soft' }, t('none'))]));
   }
   calc();
   root.append(h('h1', {}, t('expenses')), form([source, h('div', { class: 'two top2' }, field(t('amount'), amount, echo), field(t('odate'), date, late)), short, field(t('what'), what)], save, t('saveexp'), false, next),
@@ -426,30 +449,41 @@ async function viewExpenses(root) {
   await load();
 }
 
+function expForm(x, done) {
+  const amt = moneyInput({ value: plain(x.amount) }), date = h('input', { type: 'date', value: x.date, max: today() }), what = h('input', { value: x.what, maxlength: 200 }), src = h('fieldset', { class: 'seg' }, h('legend', {}, t('paidfrom')), ['cash', 'card'].map(m => h('label', {}, h('input', { type: 'radio', name: 'xsource', value: m, checked: m === x.method }), h('span', {}, t(m)))));
+  pop(t('editexp'), form([src, field(t('amount'), amt), field(t('odate'), date), field(t('what'), what)], async () => { need(money(amt.value), 'e_amount', amt); await api(`expenses/${x.id}/edit`, { v: x.v, method: src.querySelector('input:checked').value, amount: money(amt.value), date: date.value, what: what.value }); dlg.close(); toast(t('changedok')); done(); }, t('saveo'), true));
+}
+
 // ---- payments ----
 function card(p) {
   const kept = !['cash', 'card'].includes(p.method) || p.out ? 0 : p.amount - sum(p.handovers, x => x.amount), s = p.ms.status;
   return h('article', { class: 'card' + (p.cancelled ? ' off' : '') },
     h('div', { class: 'line' }, h('b', {}, p.agent), h('b', { class: 'num' }, (p.out ? '−' : '') + rub(p.amount))),
-    h('p', { class: 'soft' }, [p.out && t('paidout'), day(p.date), p.out && p.holder || t(p.method), p.account && [p.account.replace('card ', ''), p.bank, p.provider].join(', '), p.usdt && usd(p.usdt) + ' × ' + p.rate + ' ₽', !p.out && p.holder && t('usdtwith', p.holder), p.office, ...(p.out ? p.orders.map(o => t('billno', o.name) + ' (' + rub(o.amount) + ')') : s === 'sent' && p.links.length ? p.links.map(l => t(l.type === 'invoiceout' ? 'invoiceno' : 'orderno', l.name) + ' (' + rub(l.amount) + ')') : p.orders.map(o => t('orderno', o.name) + ' (' + rub(o.amount) + ')')), p.note].filter(Boolean).join(' · ')),
+    h('p', { class: 'soft' }, [p.out && t('paidout'), day(p.date), p.v > 0 && t('c_edited'), p.out && p.holder || t(p.method), p.account && [p.account.replace('card ', ''), p.bank, p.provider].join(', '), p.usdt && usd(p.usdt) + ' × ' + p.rate + ' ₽', !p.out && p.holder && t('usdtwith', p.holder), p.office, ...(p.out ? p.orders.map(o => t('billno', o.name) + ' (' + rub(o.amount) + ')') : s === 'sent' && p.links.length ? p.links.map(l => t(l.type === 'invoiceout' ? 'invoiceno' : 'orderno', l.name) + ' (' + rub(l.amount) + ')') : p.orders.map(o => t('orderno', o.name) + ' (' + rub(o.amount) + ')')), p.note].filter(Boolean).join(' · ')),
     p.ms.gone ? h('p', { class: 'err' }, t('gone_' + p.ms.gone, p.ms.name || '', day(p.ms.goneAt))) : h('p', { class: s === 'sent' ? 'ok' : s === 'error' ? 'err' : 'soft' }, t('s_' + s) + (p.ms.name ? ' № ' + p.ms.name : '') + (p.ms.error && s === 'error' ? ': ' + p.ms.error : '')),
     p.files.length > 0 && h('p', { class: 'files' }, p.files.map(f => h('span', {}, h('a', { href: '/api/files/' + f.id, target: '_blank', rel: 'noopener' }, f.name), h('span', { class: f.status === 'error' ? 'warn' : 'soft' }, ' ' + t('f_' + f.status) + (f.error && f.status === 'error' ? ': ' + f.error : ''))))),
-    !p.cancelled && p.handovers.map(x => h('div', { class: 'sub' }, h('div', { class: 'line' }, h('span', {}, x.party + ' · ', h('span', { class: 'soft' }, [day(x.date), x.note].filter(Boolean).join(' · '))), h('span', { class: 'num' }, rub(x.amount))))),
+    !p.cancelled && p.handovers.map(x => h('div', { class: 'sub' }, h('div', { class: 'line' }, h('span', {}, x.party + ' · ', h('span', { class: 'soft' }, [day(x.date), x.note].filter(Boolean).join(' · '))), h('span', { class: 'num' }, rub(x.amount))), btn(t('edit'), () => handForm(p, 0, x), 'plain tiny'))),
     // Money that came to Alex: how much of it went on to somebody else.
     !p.out && ['cash', 'card'].includes(p.method) && h('p', { class: kept ? 'open' : 'ok' }, !kept ? t('handall') : kept < p.amount ? t('handpart', rub(p.amount - kept), rub(kept)) : t('handnone', rub(kept))),
-    h('div', { class: 'acts' }, !p.cancelled && kept > 0 && btn(t('handover'), () => handForm(p, kept)),
+    h('div', { class: 'acts' }, !p.cancelled && kept > 0 && btn(t('handover'), () => handForm(p, kept)), !p.ms.gone && ['sent', 'error', 'practice'].includes(s) && btn(t('edit'), () => openEdit(p)),
       (s === 'error' || p.files.some(f => f.status === 'error')) && btn(t('retry'), async e => { e.target.disabled = true; try { toast(saveText((await api(`payments/${p.id}/retry`, {})).ms, p.out)); } catch (x) { toast(msg(x)); } route(); }),
       p.ms.gone === 'deleted' && btn(t('dropgone'), () => pop(t('dropgone'), h('p', { class: 'total' }, rub(p.amount)), h('p', { class: 'pad' }, p.agent + ' · ' + day(p.date) + ' · № ' + p.ms.name), h('p', { class: 'pad' }, t('suregone')), form([], async () => { await api(`payments/${p.id}/remove`, {}); dlg.close(); toast(t('droppedgone')); await lookGone(); route(); }, t('yes'), true)), 'danger'),
-      s === 'error' && btn(t('drop'), () => pop(t('suredrop'), form([], async () => { await api(`payments/${p.id}/remove`, {}); dlg.close(); route(); }, t('yes'), true)), 'plain danger')));
+      s === 'error' && !p.ms.made && btn(t('drop'), () => pop(t('suredrop'), form([], async () => { await api(`payments/${p.id}/remove`, {}); dlg.close(); route(); }, t('yes'), true)), 'plain danger')));
 }
-async function handForm(p, kept) {
+// Opens the form of a saved payment, to change it.
+let editing = null, backTo = 'payments';
+function openEdit(p) { editing = p; backTo = location.hash.slice(1) || 'payments'; location.hash = 'edit'; }
+const viewEdit = root => { if (!editing) { location.replace('#' + backTo); return; } return (editing.out ? viewPayouts : editing.method === 'adjust' ? viewAdjusts : viewNew)(root, editing); };
+// Hands over a part of a payment, or changes a handover `x` that was saved before.
+async function handForm(p, kept, x, done = route) {
   let parties; try { parties = await api('parties'); } catch (e) { return toast(msg(e)); }
-  const k = partyPick(parties), amt = moneyInput({ value: plain(kept) }), date = h('input', { type: 'date', value: today(), max: today() }), note = h('input', { maxlength: 500 }), id = uuid();
-  pop(t('handover'), form([field(t('who'), k.sel), k.extra, field(t('amount'), amt), field(t('odate'), date), field(t('note'), note)], async () => {
-    need(k.ok(), 'e_party');
-    await api(`payments/${p.id}/handovers`, { id, amount: money(amt.value), date: date.value, note: note.value, ...k.get() }); dlg.close(); route();
-  }, t('saveo'), true));
+  const k = partyPick(parties.filter(y => !y.role || y.role === 'collector' || y.id === x?.party_id)), amt = moneyInput({ value: plain(x ? x.amount : kept) }), date = h('input', { type: 'date', value: x?.date || today(), max: today() }), note = h('input', { maxlength: 500, value: x?.note || '' }), id = uuid(); if (x) k.set(x.party_id);
+  pop(t(x ? 'edithand' : 'handover'), form([field(t('who'), k.sel), k.extra, field(t('amount'), amt), field(t('odate'), date), field(t('note'), note)], async () => {
+    need(k.ok(), 'e_party', k.sel); need(money(amt.value), 'e_amount', amt);
+    await api(x ? `handovers/${x.id}/edit` : `payments/${p.id}/handovers`, { id, v: x?.v, amount: money(amt.value), date: date.value, note: note.value, ...k.get() }); dlg.close(); if (x) toast(t('changedok')); done();
+  }, t('saveo'), true, x && btn(t('remove'), () => sure(t('surehand', x.party, rub(x.amount)), `handovers/${x.id}/remove`, done), 'plain danger')));
 }
+const sure = (text, path, done) => pop(text, form([], async () => { await api(path, {}); dlg.close(); toast(t('removedok')); done(); }, t('yes'), true));
 const filter = { q: '', month: '', gone: '', hand: '' };
 // A list of payments that keeps itself up to date while something is still on its way to MoySklad.
 function payList(query, label) {
@@ -466,7 +500,7 @@ function payList(query, label) {
 async function viewPayments(root) {
   const { box, count, load, again } = payList(() => filter, r => [t('count', r.total), t('b_received', rub(r.received)), t('b_handed', rub(r.handed)), t('b_open', rub(r.open))].join(' · '));
   const hands = h('fieldset', { class: 'seg pad' }, h('legend', {}, t('showing')), ['', 'open', 'done'].map(k => h('label', {}, h('input', { type: 'radio', name: 'hand', value: k, checked: filter.hand === k, onchange: () => { filter.hand = k; again(); } }), h('span', {}, t('hand_' + (k || 'all'))))));
-  root.append(h('h1', {}, t('payments')), h('div', { class: 'bar' },
+  root.append(h('h1', {}, t(me.role === 'admin' ? 'hispay' : 'payments')), h('div', { class: 'bar' },
     h('input', { type: 'search', placeholder: t('search'), 'aria-label': t('search'), value: filter.q, oninput: e => { filter.q = e.target.value.trim(); again(); } }),
     field(t('month'), h('input', { type: 'month', value: filter.month, placeholder: '2026-12', oninput: e => { filter.month = e.target.value; again(); } }))), filter.gone && h('div', { class: 'line pad' }, h('b', {}, t('goneonly')), btn(t('showall'), () => { filter.gone = ''; route(); })), !filter.gone && hands, count, box);
   await load();
@@ -476,10 +510,17 @@ async function viewPayments(root) {
 async function viewBalances(root) {
   const b = await api('balances'), wallet = b.usdt.find(x => x.name === WALLET) || { held: 0, received: 0, paid: 0 };
   // Under each balance: how it was worked out, without the parts that are zero.
-  const purse = (name, x, show) => h('div', {}, name, h('b', {}, show(x.held)), h('span', { class: 'soft' }, [t('b_received', show(x.received)), ...['handed', 'paid', 'spent'].filter(k => x[k]).map(k => t('b_' + k, show(x[k])))].join(', ')));
-  root.append(h('h1', {}, t('balances')), h('div', { class: 'tot' }, b.purses.map(x => purse(t(x.method), x, rub)), purse(WALLET, wallet, usd)));
+  const purse = (name, x, show) => h('div', {}, name, h('b', {}, show(x.held)), h('span', { class: 'soft' }, [t('b_received', show(x.received)), ...['handed', 'paid', 'spent'].filter(k => x[k]).map(k => t('b_' + k, show(x[k]))), x.fixed && t('b_fixed', (x.fixed > 0 ? '+' : '') + show(x.fixed))].filter(Boolean).join(', ')));
+  root.append(h('h1', {}, t('balances')), h('div', { class: 'tot' }, b.purses.map(x => purse(t(x.method), x, rub)), purse(WALLET, wallet, usd)),
+    ...(b.moves.length ? [h('h2', {}, t('fixedlist')), h('div', { class: 'list' }, b.moves.map(x => h('div', {}, h('span', { class: 'fname' }, h('b', {}, x.note || t('k_' + x.kind)), h('span', { class: 'soft' }, ' · ' + day(x.date) + ' · ' + (x.purse === 'usdt' ? WALLET : t(x.purse)))), h('b', { class: 'num' }, (x.amount > 0 ? '+' : '') + cash(x.amount, x.purse === 'usdt' ? 'USDT' : 'RUB')))))] : []));
 }
 
+async function takeFile(path, query) {
+  let res; try { res = await fetch(`/api/${path}?` + new URLSearchParams({ ...query, lang })); } catch { throw new Err(t('e_net')); }
+  if (!res.ok) throw new Err(t('e_' + (await res.json()).error));
+  const url = URL.createObjectURL(await res.blob()), a = h('a', { href: url, download: /filename="([^"]+)"/.exec(res.headers.get('content-disposition'))[1] });
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000); toast(t('r_done', a.download));
+}
 // ---- reports: one Excel file with a sheet for everything that is ticked ----
 async function viewReports(root) {
   const parties = await api('parties'), iso = (y, m, d) => new Date(Date.UTC(y, m, d)).toISOString().slice(0, 10), [y, m] = today().split('-').map(Number);
@@ -497,10 +538,7 @@ async function viewReports(root) {
   }
   async function download() {
     need(!from.value || !to.value || from.value <= to.value, 'e_period', to); need(boxes().some(x => x.checked), 'e_nothing');
-    let res; try { res = await fetch('/api/report?' + new URLSearchParams({ from: from.value, to: to.value, parts: picked('parts'), people: picked('people'), lang })); } catch { throw new Err(t('e_net')); }
-    if (!res.ok) throw new Err(t('e_' + (await res.json()).error));
-    const url = URL.createObjectURL(await res.blob()), a = h('a', { href: url, download: /filename="([^"]+)"/.exec(res.headers.get('content-disposition'))[1] });
-    document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000); toast(t('r_done', a.download));
+    await takeFile('report', { from: from.value, to: to.value, parts: picked('parts'), people: picked('people') });
   }
   [from.value, to.value] = PERIODS.month; calc();
   root.append(h('h1', {}, t('reports')), form([h('div', { class: 'stack' }, quick, h('div', { class: 'two' }, field(t('r_from'), from), field(t('r_to'), to))), h('div', { class: 'line' }, h('b', {}, t('r_what')), every), h('div', { class: 'groups' }, groups)], download, t('r_get'), false, next));
@@ -529,20 +567,22 @@ function viewLogin() {
   app.dataset.v = '';
   app.replaceChildren(h('div', { class: 'login' }, h('h1', {}, t('app')), form([field(t('login'), l), field(t('password'), p)], async () => { await api('login', { login: l.value, password: p.value }); await boot(); }, t('signin')), langBtn()));
 }
-const VIEWS = { new: viewNew, payouts: viewPayouts, adjusts: viewAdjusts, expenses: viewExpenses, payments: viewPayments, balances: viewBalances, reports: viewReports };
+// Another person's dashboard, while the project is being built and no password is needed.
+const whoAmI = () => me.people?.length > 1 ? h('select', { id: 'me', 'aria-label': t('dashboard'), onchange: async e => { if (unsaved() && !confirm(t('leave'))) { e.target.value = me.login; return; } document.cookie = 'as=' + e.target.value + '; path=/; SameSite=Strict'; kept = {}; gone = { count: 0, amount: 0 }; history.replaceState(null, '', '/'); await boot(); } }, me.people.map(x => h('option', { value: x, selected: x === me.login }, x[0].toUpperCase() + x.slice(1)))) : me.name;
+const CASHIER = { new: viewNew, payouts: viewPayouts, adjusts: viewAdjusts, expenses: viewExpenses, payments: viewPayments, balances: viewBalances, reports: viewReports };
 let turn = 0, kept = {}; // a form that was started stays as it was typed while other tabs are open
 const unsaved = () => Object.values(kept).some(x => x.dirty);
 addEventListener('beforeunload', e => { if (unsaved()) e.preventDefault(); });
 async function route() {
   document.documentElement.lang = lang; document.title = t('app'); if (!me) return viewLogin();
-  const raw = location.hash.slice(1), v = Object.hasOwn(VIEWS, raw) ? raw : 'new', my = ++turn, old = kept[v]?.dirty && kept[v], main = old || h('main', {});
-  try { if (!old) { await VIEWS[v](main); if (['new', 'payouts', 'adjusts', 'expenses'].includes(v) && my === turn) kept[v] = main; } } catch (e) { if (!me) return; main.append(h('p', { class: 'err' }, msg(e))); }
+  const VIEWS = me.role === 'admin' ? { ...ADMIN_VIEWS, payments: viewPayments } : CASHIER, raw = location.hash.slice(1), v = raw === 'edit' || Object.hasOwn(VIEWS, raw) ? raw : Object.keys(VIEWS)[0], my = ++turn, old = kept[v]?.dirty && kept[v], main = old || h('main', {});
+  try { if (!old) { await (v === 'edit' ? viewEdit : VIEWS[v])(main); if (['new', 'payouts', 'adjusts', 'expenses', 'fixes'].includes(v) && my === turn) kept[v] = main; } } catch (e) { if (!me) return; main.append(h('p', { class: 'err' }, msg(e))); }
   if (my !== turn || !me) return;
   const y = app.dataset.v === v ? scrollY : 0; app.dataset.v = v;
   app.replaceChildren(...[me.practice && h('p', { class: 'prac' }, t('practice')),
-    h('header', {}, h('div', { class: 'in' }, h('div', { class: 'top' }, h('b', {}, t('app')), h('div', {}, me.name, langBtn(), !me.open && btn(t('signout'), async () => { try { if (unsaved() && !confirm(t('leave'))) return; await api('logout', {}); me = null; kept = {}; route(); } catch (e) { toast(msg(e)); } }, 'plain'))),
-      h('nav', {}, Object.keys(VIEWS).map(x => h('a', { href: '#' + x, 'aria-current': x === v ? 'page' : null }, t(x)))))), goneBox, main].filter(Boolean)); drawGone();
-  const tab = $('nav [aria-current]'), bar = tab.parentElement; bar.scrollLeft = tab.offsetLeft - bar.offsetLeft - (bar.clientWidth - tab.offsetWidth) / 2; // on a phone the open tab is always in view
+    h('header', {}, h('div', { class: 'in' }, h('div', { class: 'top' }, h('b', {}, t('app')), h('div', {}, whoAmI(), langBtn(), !me.open && btn(t('signout'), async () => { try { if (unsaved() && !confirm(t('leave'))) return; await api('logout', {}); me = null; kept = {}; route(); } catch (e) { toast(msg(e)); } }, 'plain'))),
+      h('nav', {}, Object.keys(VIEWS).map(x => h('a', { href: '#' + x, 'aria-current': x === (v === 'edit' ? backTo : v) ? 'page' : null }, t(me.role === 'admin' && x === 'payments' ? 'hispay' : x)))))), goneBox, main].filter(Boolean)); drawGone();
+  const tab = $('nav [aria-current]'), bar = tab?.parentElement; if (bar) bar.scrollLeft = tab.offsetLeft - bar.offsetLeft - (bar.clientWidth - tab.offsetWidth) / 2; // on a phone the open tab is always in view
   scrollTo(0, y);
 }
 async function boot() {
@@ -552,3 +592,5 @@ async function boot() {
   route(); lookGone();
 }
 addEventListener('hashchange', route); boot();
+
+export { $, dlg, t, h, uuid, rub, cash, day, today, money, plain, sum, need, moneyInput, api, msg, toast, field, btn, form, pop, partyPick, say, row, datePick, route, sure, openEdit, handForm, expForm, takeFile, lang, me };

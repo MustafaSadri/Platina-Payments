@@ -44,6 +44,7 @@ export function fake() {
     if (p === '/entity/employee/' + EMP) return out(200, { id: EMP, group: meta('group', GROUP) });
     if (p === '/entity/customerorder') return out(200, { rows: u.searchParams.get('filter').endsWith(AG) ? orders : [] });
     if (p.startsWith('/entity/customerorder/')) { const o = orders.find(x => x.id === last); return o ? out(200, o) : out(404, {}); }
+    if (p === doc && q.method === 'GET' && u.searchParams.get('filter').startsWith('moment>=')) return out(200, { rows: docs.filter(d => !d.deleted && d.moment >= u.searchParams.get('filter').slice(8)).map(d => ({ ...d, agent: { ...d.agent, name: people.find(x => d.agent.meta.href.endsWith(x.id))?.name }, owner: d.owner && { ...d.owner, name: d.ownerName || 'Alex B.' } })) });
     if (p === doc && q.method === 'GET') { if (u.searchParams.get('filter').startsWith('id=')) { const l = u.searchParams.get('filter').split(';').map(x => x.slice(3)); return out(200, { rows: docs.filter(d => l.includes(d.id) && !d.deleted && !d.unlisted) }); } if (u.searchParams.get('filter').startsWith('agent=')) return out(200, { rows: docs.filter(d => d.agent.meta.href.endsWith(u.searchParams.get('filter').split(';')[0].split('/').pop())) }); const k = u.searchParams.get('filter').slice(7); return out(200, { rows: docs.filter(d => d.syncId === k) }); }
     const att = (q.method === "POST" ? /^\/entity\/payment(?:in|out)\/([\w-]+)\/files\/batch$/ : /^\/entity\/payment(?:in|out)\/([\w-]+)\/files$/).exec(p);
     if (att) {
@@ -51,6 +52,7 @@ export function fake() {
       if (s.files.refuse) return out(413, { errors: [{ error: 'Файл слишком большой' }] });
       for (const f of JSON.parse(b)) s.files.push({ doc: att[1], ...f }); if (s.files.lost) { s.files.lost = false; return r.destroy(); } return out(200, []);
     }
+    if (q.method === 'PUT' && p.startsWith(doc + '/')) { s.puts = (s.puts || 0) + 1; const d = docs.find(x => x.id === last); if (!d) return out(404, {}); if (s.mode === 'refuse') return out(412, { errors: [{ error: 'Нельзя изменить' }] }); Object.assign(d, JSON.parse(b)); if (s.mode === 'lost') { s.mode = 'ok'; return r.destroy(); } return out(200, d); }
     if (p === doc) {
       s.posts++; if (s.mode === 'refuse') return out(412, { errors: [{ error: 'Не хватает прав' }] });
       const d = { id: id(), name: '000' + s.posts, ...JSON.parse(b) }; docs.push(d);
@@ -70,7 +72,7 @@ export const temp = () => mkdtempSync(join(tmpdir(), 'pp-'));
 // With NO_LOGIN no people are added, so it can also open a database that is already in use.
 export async function start(t, env = {}) {
   const e = { ...process.env, NO_ENV_FILE: '1', MOYSKLAD_TOKEN: '', NO_LOGIN: '', HOST: '', MOYSKLAD_OFFICE: 'Berlin Office', MOYSKLAD_OWNERS: 'alex:' + EMP, DATA_DIR: temp(), PORT: '0', DATABASE_URL: env.DATABASE_URL || await newDb(), ...env };
-  const add = (l, n) => /Password: (\S+)/.exec(execFileSync(process.execPath, [SRV, 'adduser', l, n], { env: e }).toString())[1], pw = env.NO_LOGIN ? {} : { alex: add('alex', 'Alex'), bob: add('bob', 'Bob') };
+  const add = (l, n, how = 'adduser') => /Password: (\S+)/.exec(execFileSync(process.execPath, [SRV, how, l, n], { env: e }).toString())[1], pw = env.NO_LOGIN ? {} : { alex: add('alex', 'Alex'), bob: add('bob', 'Bob'), ...(env.ADMIN && { mus: add('mus', 'Mustafa', 'addadmin') }) };
   const p = spawn(process.execPath, [SRV], { env: e, stdio: ['ignore', 'pipe', 'inherit'] }); t.after(() => p.kill());
   const port = await new Promise((ok, no) => { p.stdout.on('data', d => { const m = /localhost:(\d+)/.exec(d); if (m) ok(m[1]); }); p.on('exit', c => no(new Error('server stopped, code ' + c))); });
   const base = `http://127.0.0.1:${port}`;

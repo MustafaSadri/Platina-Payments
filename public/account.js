@@ -28,3 +28,21 @@ export const usdtNote = ({ usdt, rate }) => `Crypto: dollar rate ${rate}, usdt $
 
 // The note of money paid to a counterparty from Alex's card, unless Alex writes another one.
 export const CARD_OUT = 'paid from alex card';
+
+// ---- Mustafa's settlements: who holds roubles, USDT, USD and INR ----
+export const CURS = ['USDT', 'USD', 'INR'];
+// Prince keeps his account in USD. USDT that reaches him becomes USD at these rates, and the difference is the cost.
+export const FIXED = { usdt: 3.664, usd: 3.694 }, isPrince = name => String(name || '').trim().toLowerCase() === 'prince';
+export const toUsd = (usdt, r) => Math.round(usdt * r.usdt / r.usd);
+// What a conversion of roubles brings, after the costs were taken out.
+export const converted = ({ amount, costs = 0, rate }) => Math.round((amount - costs) / rate);
+// What the receiver gets when `cur` is given on as `pay`. Between USDT and USD both rates are used; for INR one rate, always INR for 1.
+export function passedOn({ cur, pay, amount, costs = 0, rate, r }) {
+  if (cur === pay) return amount - costs;
+  if (cur === 'USDT' && pay === 'USD') return toUsd(amount, r);
+  if (cur === 'USD' && pay === 'USDT') return Math.round((amount - costs) * r.usd / r.usdt);
+  return Math.round(pay === 'INR' ? (amount - costs) * rate : (amount - costs) / rate);
+}
+// People round what they really hand over. Anything further from the calculation than 1 unit or 0.5% is taken for a typing mistake.
+export const near = (given, calculated) => calculated > 0 && Math.abs(given - calculated) <= Math.max(100, calculated * 0.005);
+export const goodPair = r => !!r && [r.usdt, r.usd].every(x => typeof x === 'number' && x > 0 && x < 1000);
